@@ -1,0 +1,374 @@
+\documentclass[10pt,twocolumn]{article}
+
+% Standalone ICML-like formatting (official ICML style file not bundled here)
+\usepackage[margin=0.75in,top=0.82in,bottom=0.95in]{geometry}
+\setlength{\columnsep}{0.25in}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{times}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{amsmath,amssymb}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[colorlinks=true,citecolor=blue,linkcolor=blue,urlcolor=blue]{hyperref}
+\usepackage[labelfont=bf,font=small]{caption}
+\usepackage{titlesec}
+\titlespacing*{\section}{0pt}{5pt plus 1pt minus 1pt}{3pt}
+\titlespacing*{\subsection}{0pt}{4pt plus 1pt minus 1pt}{2pt}
+\setlist[itemize]{leftmargin=*,topsep=1pt,itemsep=1pt,parsep=0pt,partopsep=0pt}
+\setlength{\textfloatsep}{8pt plus 1pt minus 2pt}
+\setlength{\intextsep}{8pt plus 1pt minus 2pt}
+\setlength{\abovecaptionskip}{4pt}
+\setlength{\belowcaptionskip}{0pt}
+\pagestyle{plain}
+
+\newcommand{\reporttitle}{\textbf{Non-Perfunctory Citation Classification with Robustness Monitoring, Human-in-the-Loop Review, and Continual Learning}}
+
+\title{\vspace{-0.4cm}\reporttitle\vspace{-0.15cm}}
+\author{Haoxi Li \\
+INSE 6450: AI in Systems Engineering}
+\date{April 2026}
+
+\begin{document}
+\twocolumn[
+  \begin{@twocolumnfalse}
+  \maketitle
+  \vspace{-0.8cm}
+  \begin{abstract}
+  We present an end-to-end AI system for distinguishing \emph{non-perfunctory} (key) citations from \emph{perfunctory} citations in scientific papers. The project progressed across four milestones: (1) problem definition, dataset curation, and abstract enrichment using SciCite; (2) supervised training and efficiency optimization with a SciBERT-based classifier; (3) robustness evaluation, stress testing, and production monitoring with drift detection; and (4) integration of human-in-the-loop (HITL) review, active learning, and replay-based continual learning. The final system consumes a text pair composed of section-aware citation context and the cited-paper abstract, and predicts whether the citation materially influenced the citing paper. The best retrained model achieves validation macro F1 of 0.7547 and test macro F1 of 0.7068 on a stratified 80/10/10 split, while preserving low-latency deployment characteristics (GPU single-sample p50 latency approximately 0.27 ms). Robustness testing shows stable performance under masking, character noise, synonym substitution, and short-context out-of-distribution samples. The deployed architecture also includes PSI-based drift monitoring, a confidence gate for human review, uncertainty-driven active learning, and fast in-place continual updates. We summarize the full system, final results, remaining limitations, and next steps.
+  \end{abstract}
+  \vspace{0.2cm}
+  \end{@twocolumnfalse}
+]
+
+\section{Introduction}
+Scientific citation counts treat all references equally, even though many citations are perfunctory background mentions rather than substantive intellectual dependencies. This project addresses that gap by classifying citations into \emph{key} versus \emph{not key} using local citation context, document structure, and cited-paper semantics. The intended downstream use is a weighted citation metric for researchers, reviewers, and bibliometric analysts.
+
+The work evolved through four milestones. Milestone 1 established the problem framing, dataset choice, feature design, and abstract-enrichment pipeline. Milestones 2 and 3 developed and stress-tested a SciBERT-based classifier, including training refinements, efficiency benchmarking, robustness analysis, and monitoring logic. Milestone 4 added active human oversight and online adaptation through HITL review, active learning, and replay-based continual learning. This final report consolidates those milestones into one coherent system description and presents the final integrated results.
+
+\section{Task, Data, and Preprocessing}
+\subsection{Problem formulation}
+The task is binary text classification. We map the SciCite \texttt{isKeyCitation} label to our target classes: \texttt{True} corresponds to non-perfunctory/key citations and \texttt{False} to perfunctory citations. Macro F1 is the primary metric because both classes matter for the final weighted-citation objective.
+
+\subsection{Dataset and input representation}
+We use the SciCite corpus of citation contexts from scientific papers~\citep{Cohan2019Structural}.
+
+\textbf{Stratified resplit to correct class imbalance.}
+The original SciCite release provides predefined train/validation/test splits, but inspection revealed a \textbf{severe class imbalance} in the \texttt{isKeyCitation} label across those splits. Key citations (the minority class) are distributed unevenly: the original training partition contains 44.2\% key citations while the validation partition contains only 29.5\%---a \textbf{14.7~percentage-point prior-shift} that causes threshold calibration on the validation set to be unreliable when applied to the test set. Training on these skewed splits leads to a classifier that over-optimises for the majority (not-key) class and systematically suppresses recall on key citations.
+
+To correct this, Milestone~2 discarded the original split boundaries and performed a \textbf{fresh stratified random resplit} of the full 11{,}020-sample corpus at an 80/10/10 ratio, enforcing equal class proportions (\textbf{41.1\%} key citations) across all three partitions. This resplit produced measurably better-calibrated training dynamics. A controlled ablation---training identical SciBERT models on the original splits versus the resplit---quantifies the gain: the resplit model improves \textbf{test Macro~F1 by $+$0.057} (0.6094\,$\to$\,0.6658) and reduces the validation-to-test generalisation gap from \textbf{0.140 to 0.050} (a $-$0.090 reduction), confirming that the original splits introduced a substantial prior-shift artefact that inflated apparent validation performance. Key-citation F1 on the test set improves by \textbf{$+$0.154} (0.4489\,$\to$\,0.6025), reflecting the outsized benefit for the minority class. All training, evaluation, robustness, and adaptation experiments in this report use this resplit: 8{,}816 training, 1{,}102 validation, and 1{,}102 test examples.
+
+\begin{table}[h]
+\centering
+\caption{Original vs.\ resplit distributions. Dev has a 14.7\,pp prior-shift vs.\ train; all resplit partitions are balanced at 41.1\% key.}
+\label{tab:splits}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lrrrr}
+\toprule
+Split & $N$ & Key\,\% & NotKey\,\% & Balanced \\
+\midrule
+Orig.\ train & 8{,}194 & 44.2 & 55.8 & $\times$ \\
+Orig.\ dev   & 916     & 29.5 & 70.5 & $\times$ \\
+Orig.\ test  & 1{,}861 & 38.4 & 61.6 & $\times$ \\
+\midrule
+Resplit train & 8{,}816 & \textbf{41.1} & 58.9 & $\checkmark$ \\
+Resplit val   & 1{,}102 & \textbf{41.1} & 58.9 & $\checkmark$ \\
+Resplit test  & 1{,}102 & \textbf{41.1} & 58.9 & $\checkmark$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\textbf{Abstract enrichment and its impact on performance.}
+Each example combines three information sources: the citation context string, the section name, and the cited-paper abstract when available. The decision to append the cited-paper abstract was \emph{empirically motivated}. A controlled ablation on the resplit corpus---training identical SciBERT models with and without the cited-paper abstract---shows that abstract enrichment improves \textbf{validation Macro~F1 by $+$0.015} (0.7004\,$\to$\,0.7158) and \textbf{key-citation F1 on the validation set by $+$0.022} (0.6384\,$\to$\,0.6599). The abstract provides the model with semantic evidence about what the cited work actually contributes: a citation context in isolation often lacks enough information to distinguish a key intellectual dependency from a passing background mention, whereas the cited-paper abstract makes the referenced work's content directly visible to the encoder.
+
+This discovery motivated a dedicated \textbf{multi-stage abstract retrieval pipeline} implemented in Milestone~1. The pipeline queries external scholarly metadata sources to fetch abstracts for as many cited papers as possible, and the retrieved abstracts are stored in a local mapping that is loaded at training and inference time to enrich each input example. Records for which no abstract could be retrieved are padded with a sentinel token (\texttt{[NO ABSTRACT]}) so that the model learns to handle missing coverage gracefully. Section headers are normalised into a compact set (\emph{Introduction}, \emph{Methods}, \emph{Results}, \emph{Discussion}) to reduce surface-form sparsity. The final text representation is a section-aware text pair:
+\begin{equation}
+ x = [\texttt{Section} + \texttt{Context}]\; || \; [\texttt{Cited Abstract}],
+\end{equation}
+encoded with the SciBERT tokenizer at a maximum length of 512 tokens~\citep{beltagy2019scibert}.
+
+\subsection{Milestone 1 deliverables}
+Milestone 1 contributed the data ingestion layer, abstract-retrieval pipeline, feature design, missing-data handling plan, and preliminary EDA. The main data issues identified at that stage were partial abstract coverage, class imbalance in the original splits, and label subjectivity. Those observations directly motivated later decisions on stratified resplitting, model-head design, Focal Loss, robustness testing, and HITL review.
+
+\section{Model Development and Efficiency}
+\subsection{Model selection and final architecture}
+Three model families were considered: linear models, graph neural networks, and transformer encoders. SciBERT was selected because citation intent depends on subtle semantic interactions between the local citation context and the cited work. The final deployed classifier uses a SciBERT backbone with a two-layer head (768 $\rightarrow$ 256 $\rightarrow$ 2), GELU nonlinearity, and dropout. Compared with a simpler linear head, the deeper classifier improved expressivity on ambiguous key-vs-not-key cases.
+
+Training uses AdamW~\citep{loshchilov2019decoupled}. Across milestones, the training pipeline was strengthened with class balancing, Focal Loss~\citep{lin2017focal}, gradient accumulation, and dynamic token masking. These choices were motivated by the minority-class nature of key citations and by the need to reduce reliance on brittle lexical shortcuts.
+
+\textbf{Hyperparameter optimisation.} Optimal hyperparameters were identified by a \textbf{24-configuration grid search} over learning rate, focal loss $\gamma$, warmup ratio, and label smoothing. All sweep runs used the resplit data with abstract enrichment.
+
+\begin{table}[h]
+\centering
+\caption{Top configs from the 24-config hyperparameter sweep.}
+\label{tab:sweep}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lrrrr}
+\toprule
+Config & LR & $\gamma$ & Warmup & Val F1 \\
+\midrule
+\textbf{Optimal} & \textbf{3e-5} & \textbf{2.0} & \textbf{0.06} & \textbf{0.7547} \\
+Runner-up & 2e-5 & 2.0 & 0.06 & 0.7431 \\
+No focal ($\gamma$=0) & 3e-5 & 0.0 & 0.06 & 0.6892 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+Focal Loss with $\gamma=2.0$ contributed the largest single gain ($+$0.066 over cross-entropy), confirming that hard minority-class examples dominate the learning signal.
+
+\subsection{Training progression}
+Milestone 2 established the core supervised learning workflow and produced the first strong system. Subsequent iterations converged on the retrained final model used in Milestone 4. The best final checkpoint reaches validation macro F1 of 0.7547 and test macro F1 of 0.7068, with test accuracy 0.7178. This final model outperforms the earlier benchmark used during Milestone 3 robustness analysis and becomes the base model for the integrated system.
+
+\begin{table}[t]
+\centering
+\caption{Summary of the four milestones.}
+\label{tab:milestones}
+\footnotesize
+\begin{tabular}{p{0.12\linewidth}p{0.33\linewidth}p{0.45\linewidth}}
+\toprule
+Milestone & Main contribution & Key outcome \\
+\midrule
+M1 & Problem framing, SciCite curation, section normalization, abstract enrichment & Final input design and data pipeline for key-citation classification \\
+M2 & SciBERT training, class-imbalance handling, efficiency benchmarking, quantization & Strong supervised baseline and deployable efficiency profile \\
+M3 & Stress testing, adversarial/noise evaluation, PSI monitoring, drift adaptation prototype & Robustness characterization and production monitoring plan \\
+M4 & HITL review, uncertainty sampling, replay-based continual learning, end-to-end integration & Final complete system with online adaptation and versioned rollout \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Efficiency and deployment profile}
+The project targeted an offline/cloud-oriented deployment for bulk paper processing, while still benchmarking low-latency inference. The final model has 85.84M parameters and occupies 420.1\,MB in FP32. Dynamic INT8 quantization reduces the footprint to 174.9\,MB (58.4\% reduction), at a cost of approximately $-$0.021 macro F1 and $-$3.2 percentage points in accuracy on a 500-sample benchmark subset. Two inference regimes were measured: GPU batch-32 achieves 6.94\,ms p50 latency at 214.6 samples/s (primary production figure); single-sample GPU inference achieves $\approx$0.27\,ms p50 (interactive mode); CPU INT8 batch-32 achieves 53.3\,ms p50 at 19.1 samples/s. The benchmark-subset F1 values (0.6955 GPU, 0.6747 CPU INT8) differ slightly from the canonical test F1 (0.7068) because the 500-sample subset is used for speed measurement.
+
+Full training and online-update efficiency across all pipeline stages is shown in Table~\ref{tab:efficiency}.
+
+\begin{table}[h]
+\centering
+\caption{End-to-end pipeline efficiency (RTX 5070\,Ti, AMP).}
+\label{tab:efficiency}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{p{0.30\linewidth}p{0.22\linewidth}p{0.14\linewidth}p{0.20\linewidth}}
+\toprule
+Stage & Time & VRAM & Notes \\
+\midrule
+Full train (8 ep.) & 543.6\,s / 67.9\,s/ep & 5.50\,GB & AMP \\
+CL update (50 smp, 3 ep.) & 2.31--2.38\,s & 6.29\,GB & In-place \\
+AL cycle (100--180 smp.) & 5.16--9.01\,s & --- & Linear scaling \\
+Per-sample compute & 87.05\,GFLOPs & --- & via \texttt{thop} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\section{Robustness, Monitoring, and Adaptation Foundations}
+\subsection{Stress testing and robustness methods}
+Milestone 3 focused on anticipated deployment failures: covariate shift, prior shift, missing features, calibration issues, overconfidence on short contexts, and adversarial lexical perturbations. To probe these risks, the system was evaluated under character noise, token masking, synonym substitution, and out-of-distribution short contexts. The final retrained model remains stable across these perturbations: macro F1 is 0.7061 under 10\% token masking, 0.6874 under 30\% masking, 0.6884 under 5\% character noise, 0.6926 under 10\% character noise, 0.6658 under 20\% character noise, 0.6897 under 15\% synonym substitution, and 0.7462 on short-context OOD samples.
+
+These results indicate that the refined pipeline is substantially more robust than the earlier Milestone 3 benchmark. In particular, the model no longer collapses under moderate lexical corruption, suggesting that the combination of Focal Loss, stronger classifier head, and masking-based regularization improves reliance on broader semantic evidence rather than isolated keywords.
+
+\subsection{Monitoring and alerting}
+A production-style monitoring dashboard was implemented to detect both data-quality and data-distribution failures. The core detector is Population Stability Index (PSI) on text-length distributions, with an alert threshold of 0.2. Section-name null rates are also monitored, with warnings when null fraction exceeds 10\%. The monitoring design is intentionally lightweight: statistics are logged over streaming or batched inputs, aggregated in windows, and used to trigger investigation or adaptation.
+
+The system also defines pre-flight checks (schema validation, type checks, input-length bounds), runtime guards (rate limiting, timeout handling, sanitization), and post-prediction checks (confidence thresholding, abstention rules, calibration audits). These safeguards reduce the risk of brittle inference on invalid, incomplete, or adversarial inputs.
+
+\subsection{Failure mode analysis}
+Table~\ref{tab:failures} provides a structured analysis of anticipated production failure modes guiding the monitoring and rollback design.
+
+\begin{table*}[t]
+\centering
+\caption{Production failure modes, detection signals, and mitigations.}
+\label{tab:failures}
+\footnotesize
+\begin{tabular}{p{0.15\textwidth}p{0.22\textwidth}p{0.20\textwidth}p{0.22\textwidth}p{0.06\textwidth}}
+\toprule
+Failure mode & Cause & Detection & Mitigation & Sev. \\
+\midrule
+Catastrophic forgetting & CL update overwrites SciBERT representations & F1 drops on clean set post-update & Rollback; enlarge replay buffer & High \\
+Prior-shift collapse & 80\%+ key-citation batches overwhelm buffer & Pre-update F1\,$<$\,0.40 on eval batch & Class-balanced replay sampling & High \\
+Spurious HITL routing & Correct predictions flagged unnecessarily & High flag rate with no F1 improvement & Tune confidence threshold via calibration & Med \\
+Stale replay buffer & Old buffer diverges from current distribution & Regression on recent data after updates & Reservoir sampling; periodic refresh & Med \\
+AL query redundancy & Sampler selects near-identical uncertain samples & Flat avg.\ uncertainty; no F1 gain & Diversity-aware querying (BADGE) & Med \\
+Checkpoint conflict & Mismatched model and tokenizer versions at deploy & Inference shape or vocab errors & Bundle tokenizer config with each ckpt & Low \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\section{Human-in-the-Loop Learning and Continual Learning}
+\subsection{HITL confidence gating}
+Milestone 4 introduced explicit human oversight. Predictions with maximum softmax confidence below 0.65 are routed to a review queue rather than auto-approved. In the demonstration setting, roughly 35\% of a 60-sample batch was flagged for human inspection. The HITL pathway serves three purposes: correcting ambiguous labels, validating drift alerts before updates, and injecting domain-specific heuristics for edge cases.
+
+This design improves trustworthiness because the system does not force confident automation on borderline inputs. Reviewed samples are stored for reuse, so human effort becomes an accumulating supervision signal rather than a one-off correction.
+
+\subsection{Active learning}
+To spend annotation effort efficiently, the system uses uncertainty sampling: from an unlabeled pool, it ranks samples by ascending maximum softmax confidence and selects the most uncertain items for annotation. Both strategies warm-start from the fully-trained base model but retrain on only 100 initial labeled samples, substantially reducing performance below the full-data baseline (AL cycle~0 F1\,=\,0.684 vs.\ base model 0.7068). The reported gains are therefore relative improvements within this constrained labeling budget. Four annotation cycles were simulated with 20 new labels per cycle. Early cycles showed little difference between uncertainty sampling and random selection, but the advantage emerged later as the easy examples were exhausted. By cycle~3, active learning outperformed random selection by $+$0.057 macro F1, and by cycle~4 it maintained a $+$0.034 advantage.
+
+\subsection{Replay-based continual learning}
+Among candidate continual learning strategies---Elastic Weight Consolidation~\citep{kirkpatrick2017overcoming}, Learning without Forgetting~\citep{li2017learning}, and replay-based fine-tuning---the project selected replay-buffer fine-tuning. Table~\ref{tab:clstrat} compares the three strategies.
+
+\begin{table}[h]
+\centering
+\caption{Continual learning strategy comparison.}
+\label{tab:clstrat}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{p{0.16\linewidth}p{0.28\linewidth}p{0.30\linewidth}p{0.12\linewidth}}
+\toprule
+Strategy & Pros & Cons & Result \\
+\midrule
+EWC & No memory buffer & Fisher matrix too expensive for 85M params & Rejected \\
+LwF & Zero storage overhead & Breaks under large prior shifts (T2: 80\% key) & Rejected \\
+\textbf{Replay} & Simple; reuses existing loop; direct old-data signal & 100-sample buffer ($\approx$50\,KB) needed & \textbf{Selected} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+Replay-buffer fine-tuning was chosen because it requires no architectural changes, directly revisits concrete old examples, and directly counteracts class prior shift---the primary vulnerability identified in Milestone~3.
+
+At each triggered update, the system collects 20 newly labeled drifted examples, samples 30 past examples from a 100-example replay buffer, and fine-tunes the current model for three epochs with AdamW at learning rate $10^{-5}$ and gradient clipping 1.0. Updates are versioned as \texttt{cl\_model\_T\{n\}.pt} and validated before rollout. A rollback rule reverts to the previous checkpoint if post-update F1 falls more than 0.02 below pre-update F1.
+
+Continual learning was tested under three drift scenarios: section-based domain shift (T1), class-prior shift (T2), and a compound noisy shift (T3). Replay was especially effective under class-prior shift, improving macro F1 by $+$0.094 at T2. T1 revealed an instructive divergence: macro F1 dropped by $-$0.035 while accuracy simultaneously improved by $+$7.5\% after the update. This occurs because the replay buffer (seeded from class-balanced historical data) shifted prediction mass toward the majority class, boosting raw accuracy at the cost of minority-class recall---a known limitation of uniform random replay under covariate shift. T3 was nearly stable ($\Delta$F1\,=\,$-$0.004), suggesting the balanced-replay mechanism partially absorbs compound drift.
+
+\section{Complete System and Final Results}
+\subsection{Integrated workflow}
+The final system operates as follows: (1) ingest citation records and fetch metadata; (2) normalize sections and tokenize the section-context/abstract pair; (3) perform SciBERT inference; (4) auto-approve predictions above the confidence threshold or route uncertain cases to human review; (5) monitor PSI and null-rate signals on incoming batches; (6) invoke uncertainty sampling when annotation is required; (7) fine-tune through replay-based continual learning after a validated drift event; and (8) deploy the new checkpoint only if validation gates are satisfied.
+
+Figure~\ref{fig:pipeline} illustrates the complete pipeline architecture.
+
+\begin{figure}[h]
+\centering
+\footnotesize
+\begin{verbatim}
+Data Ingestion
+      |
+Preprocessing (section norm + tokenize)
+      |
+SciBERT Inference Engine
+  (p50=6.94ms, 214.6 sps, batch-32)
+   |                    |
+conf>=0.65          conf<0.65
+   |                    |
+Auto-Approve      HITL Review Queue
+                        |
+              Monitoring (PSI > 0.2)
+                        |
+              Active Learning Query
+                        |
+              CL Update (~2.35s, 6.29GB)
+                        |
+              Versioning & Rollout
+              (rollback if dF1 < -0.02)
+\end{verbatim}
+\caption{End-to-end pipeline: Data Ingestion \textrightarrow{} SciBERT Inference \textrightarrow{} HITL Gate \textrightarrow{} Monitoring \textrightarrow{} AL \textrightarrow{} CL \textrightarrow{} Rollout.}
+\label{fig:pipeline}
+\end{figure}
+
+\begin{table*}[t]
+\centering
+\setlength{\tabcolsep}{4pt}
+\caption{Final system results (stratified resplit). Inference F1 values are from a 500-sample benchmark subset; canonical test F1 is 0.7068.}
+\label{tab:final-results}
+\footnotesize
+\begin{tabular}{p{0.38\textwidth}p{0.10\textwidth}p{0.09\textwidth}p{0.33\textwidth}}
+\toprule
+Evaluation condition & Macro F1 & Accuracy & Notes \\
+\midrule
+\multicolumn{4}{l}{\textit{Base model}} \\
+Validation set (best epoch) & 0.7547 & 0.7632 & M3 baseline: 0.6158 \\
+Test set (@0.50 threshold) & 0.7068 & 0.7178 & F1 Key\,=\,0.6502;\quad F1 Not-Key\,=\,0.7635 \\
+\midrule
+\multicolumn{4}{l}{\textit{Robustness (M4 — 1,102-sample stratified test set)}} \\
+Clean baseline & 0.7049 & 0.7114 & Same test set as training evaluation \\
+Token masking 30\% & 0.6874 & 0.6924 & Heavy masking \\
+Char noise 10\% & 0.6926 & 0.7015 & Moderate noise \\
+Char noise 20\% & 0.6658 & 0.6751 & Typo/OCR stress test \\
+Synonym substitution 15\% & 0.6897 & 0.6969 & Adversarial lexical swap \\
+OOD short context & 0.7462 & 0.7576 & Short-context subset \\
+\midrule
+\multicolumn{4}{l}{\textit{Adaptation \& continual learning}} \\
+Fast adaptation (20 samples, 0.95\,s) & 0.7867 & 0.8000 & Best adaptation result (targeted single-domain) \\
+CL after T2 prior shift & 0.6992 & 0.7000 & $+$0.094 F1 vs.\ pre-update \\
+CL after T1 domain shift & 0.4805 & 0.7000 & F1$\downarrow$ $-$0.035 but Acc$\uparrow$ $+$7.5\% (see \S5.3) \\
+AL cycle 4 (180 labels) & 0.6898 & 0.6951 & $+$0.034 F1 vs.\ random baseline \\
+\midrule
+\multicolumn{4}{l}{\textit{Inference efficiency (500-sample benchmark subset)}} \\
+GPU FP32, batch-32 & 0.6955 & 0.7140 & 6.94\,ms p50 latency; 214.6 samples/s \\
+GPU FP32, single-sample & --- & --- & $\approx$0.27\,ms p50 (robustness eval mode) \\
+CPU INT8, batch-32 & 0.6747 & 0.6820 & 53.3\,ms p50; 19.1 samples/s; 174.9\,MB \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Final reflection}
+From an engineering standpoint, the project achieved four practical goals. First, it produced a meaningfully accurate base classifier for a subtle citation-understanding task. Second, it demonstrated robustness under realistic perturbations rather than relying on clean test performance alone. Third, it defined concrete monitoring and rollback mechanisms suitable for deployment. Fourth, it integrated human feedback and fast online adaptation into the inference pipeline.
+
+The final results clarify where the system is strongest. The retrained base model is clearly more reliable than the Milestone~3 benchmark (0.7068 vs.\ 0.6158 macro F1), enabled by the stratified resplit and extended training. The most important remaining weakness is the \textbf{per-class F1 gap}: the model achieves F1\,=\,0.7635 on not-key citations but only F1\,=\,0.6502 on key citations, reflecting the inherent ambiguity of detecting true intellectual influence from a short context window with incomplete abstract coverage. Replay-based continual learning is most effective under prior shift; covariate shift with only 20 new samples remains challenging. Inference latency remains low even after adding monitoring and adaptation logic, because those components sit around the model rather than altering the inference graph itself.
+
+\section{Limitations and Future Work}
+The system still has several important limitations.
+
+\textbf{SciBERT architectural constraints.}
+SciBERT's pretraining corpus is heavily skewed toward two domains: 82\% biomedical and 18\% computer science~\citep{beltagy2019scibert}. The model's vocabulary and internal representations are therefore optimised for these narrow areas, causing brittle generalisation to citation styles in the humanities, social sciences, and physical sciences---precisely the domains where intuitions about ``non-perfunctory'' influence differ most markedly from CS norms. Compounding this, the model operates on a \emph{fixed single-sentence context window}: the raw citance. Empirical research demonstrates that organic (key) citations frequently diffuse their intellectual influence across entire paragraphs, and that the single strongest non-textual predictor of influence---the \emph{global citation frequency} of the reference within the paper---is entirely invisible to a sentence-level encoder. Without dynamic context extraction or document-level frequency features, SciBERT is structurally blind to these macro-level signals. Furthermore, the \texttt{isKeyCitation} label in SciCite conflates \emph{structural scaffolding} (whether a sentence grammatically requires a citation marker) with \emph{true intellectual influence}~\citep{Cohan2019Structural}. An incidental background citation is just as ``worthy'' of a citation marker as a core methodological one, so training on this label maps the network's weights to grammatical necessity rather than intellectual dependency, imposing a hard ceiling on achievable macro F1 that regularisation and data augmentation alone cannot overcome. Models trained on this configuration have been shown to catastrophically degrade out-of-domain: an in-domain F1 of 0.62 on SciCite collapses to approximately 0.23 on cross-disciplinary test sets.
+
+Beyond the model architecture, the system has several further limitations. First, abstract enrichment remains incomplete: only about half of the citation records have populated cited-paper abstracts, which weakens the semantic input for exactly the cases where deeper context is most helpful. Second, the SciCite corpus is \textbf{domain-homogeneous}, heavily skewed toward computer science and biomedical literature. Citation rhetorical norms differ markedly across disciplines; a model trained on this narrow distribution may overfit to CS-specific patterns rather than learning universal markers of citation importance, limiting reliability when applied to humanities, social science, or physical science papers. Third, label quality is a related concern: the \texttt{isKeyCitation} annotation carries moderate inter-annotator agreement and reflects structural citation worthiness rather than a direct judgment of intellectual influence, introducing residual label noise that likely caps achievable macro F1. Fourth, the continual-learning experiments use small evaluation batches, making per-step F1 estimates noisy. Fifth, the active-learning study assumes perfect annotations; real human annotators would introduce disagreement and delay. Finally, uniform random replay does not explicitly preserve diversity across historical drift regimes.
+
+A conceptual limitation worth acknowledging concerns the choice of training label. The SciCite \texttt{isKeyCitation} label captures citation worthiness from a \textbf{structural perspective}: it reflects whether a citation is grammatically and bibliographically necessary within the citing sentence. Datasets such as ACT2 instead annotate worthiness from a \textbf{content and influence perspective}: whether the cited work materially shaped the citing paper's methodology or findings. Rather than being fundamentally opposed, both labels operationalize complementary facets of the same underlying concept---the degree to which a citation is non-perfunctory. Structural signals (syntactic necessity, section position) and content signals (semantic overlap with cited abstracts, citation frequency) are both informative. A natural future direction is to combine both annotation schemes through multi-task learning, using structural scaffold labels as an auxiliary task while optimizing for explicit influence labels, yielding a more comprehensive and theoretically grounded classifier.
+
+The most important next steps are therefore: improving the data layer by re-crawling abstract metadata and auditing noisy labels with confident learning~\citep{northcutt2021confident}; \textbf{integrating multi-domain corpora} such as ACT2 (spanning 36 academic disciplines with explicit influence annotations~\citep{pride2022act2}) to improve label quality and cross-domain generalizability beyond the CS and biomedical domains that SciCite covers; upgrading replay to class-balanced or reservoir-based sampling; extending active learning with diversity-aware strategies such as BADGE~\citep{ash2020deep}; evaluating the full pipeline on a genuine temporal split of scientific papers; and exploring multi-task learning that jointly leverages structural worthiness (SciCite-style) and content-based influence (ACT2-style) supervision signals.
+
+\section{Conclusion}
+Across four milestones, this project matured from a problem definition and data pipeline into a complete AI system for weighted citation understanding. The final system combines a strong SciBERT-based classifier with robustness testing, monitoring, human review, active learning, and continual adaptation. Its final headline result is a test macro F1 of 0.7068 with efficient deployment characteristics and a clear path for future improvement. More importantly, the project demonstrates that citation analysis can be framed not only as static supervised learning, but as a monitored and continuously improvable decision system.
+
+\small
+\bibliographystyle{plainnat}
+\begin{thebibliography}{10}
+
+\bibitem[Ash et~al.(2020)Ash, Zhang, Krishnamurthy, Langford, and Agarwal]{ash2020deep}
+Jordan~T. Ash, Chicheng Zhang, Akshay Krishnamurthy, John Langford, and Alekh Agarwal.
+\newblock Deep batch active learning by diverse, uncertain gradient lower bounds.
+\newblock In \emph{International Conference on Learning Representations}, 2020.
+
+\bibitem[Beltagy et~al.(2019)Beltagy, Lo, and Cohan]{beltagy2019scibert}
+Iz~Beltagy, Kyle Lo, and Arman Cohan.
+\newblock {SciBERT}: A pretrained language model for scientific text.
+\newblock In \emph{Proceedings of EMNLP-IJCNLP}, 2019.
+
+\bibitem[Cohan et~al.(2019)Cohan, Ammar, Van~Zuylen, and Cady]{Cohan2019Structural}
+Arman Cohan, Waleed Ammar, Madeleine Van~Zuylen, and Field Cady.
+\newblock Structural {Scaffolds} for {Citation Intent Classification} in {Scientific Publications}.
+\newblock In \emph{NAACL}, 2019.
+
+\bibitem[Pride et~al.(2022)Pride, Cancellieri, and Knoth]{pride2022act2}
+Drahomira Pride, Matteo Cancellieri, and Petr Knoth.
+\newblock {ACT2}: A multi-disciplinary semi-structured dataset for importance and purpose classification of citations.
+\newblock In \emph{Proceedings of LREC}, 2022.
+
+\bibitem[Kirkpatrick et~al.(2017)Kirkpatrick, Pascanu, Rabinowitz, Veness, Desjardins, Rusu, Milan, Quan, Ramalho, Grabska-Barwinska, et~al.]{kirkpatrick2017overcoming}
+James Kirkpatrick, Razvan Pascanu, Neil Rabinowitz, Joel Veness, Guillaume Desjardins, Andrei~A. Rusu, Kieran Milan, John Quan, Tiago Ramalho, Agnieszka Grabska-Barwinska, et~al.
+\newblock Overcoming catastrophic forgetting in neural networks.
+\newblock \emph{Proceedings of the National Academy of Sciences}, 114(13):3521--3526, 2017.
+
+\bibitem[Li and Hoiem(2017)]{li2017learning}
+Zhizhong Li and Derek Hoiem.
+\newblock Learning without forgetting.
+\newblock \emph{IEEE Transactions on Pattern Analysis and Machine Intelligence}, 40(12):2935--2947, 2017.
+
+\bibitem[Lin et~al.(2017)Lin, Goyal, Girshick, He, and Dollar]{lin2017focal}
+Tsung-Yi Lin, Priya Goyal, Ross Girshick, Kaiming He, and Piotr Dollar.
+\newblock Focal loss for dense object detection.
+\newblock In \emph{Proceedings of ICCV}, 2017.
+
+\bibitem[Loshchilov and Hutter(2019)]{loshchilov2019decoupled}
+Ilya Loshchilov and Frank Hutter.
+\newblock Decoupled weight decay regularization.
+\newblock In \emph{International Conference on Learning Representations}, 2019.
+
+\bibitem[Northcutt et~al.(2021)Northcutt, Jiang, and Chuang]{northcutt2021confident}
+Curtis~G. Northcutt, Lu Jiang, and Isaac~L. Chuang.
+\newblock Confident learning: Estimating uncertainty in dataset labels.
+\newblock \emph{Journal of Artificial Intelligence Research}, 70:1373--1411, 2021.
+
+\end{thebibliography}
+
+\end{document}

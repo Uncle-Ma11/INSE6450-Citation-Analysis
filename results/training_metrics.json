@@ -5,8 +5,8 @@
     "dev_file": null,
     "test_file": null,
     "model_name": "allenai/scibert_scivocab_uncased",
-    "results_dir": "results",
-    "checkpoint": "best_model.pt",
+    "results_dir": "results\\scicite_ablation\\resplit_abstracts",
+    "checkpoint": "results\\scicite_ablation\\resplit_abstracts\\best_model.pt",
     "max_len": 512,
     "batch_size": 16,
     "accum_steps": 2,
@@ -35,90 +35,75 @@
     "test": 0.4111
   },
   "training": {
-    "epochs_ran": 8,
-    "best_val_f1": 0.7547,
-    "total_time_s": 543.6,
-    "time_per_epoch_s": 67.9,
+    "epochs_ran": 5,
+    "best_val_f1": 0.7158,
+    "total_time_s": 693.7,
+    "time_per_epoch_s": 138.7,
     "peak_vram_gb": 5.496,
     "history": {
       "train_loss": [
         0.1915,
-        0.1646,
-        0.1339,
-        0.075,
-        0.039,
-        0.0231,
-        0.0129,
-        0.0073
+        0.1648,
+        0.1337,
+        0.0788,
+        0.04
       ],
       "val_f1": [
-        0.4435,
-        0.6704,
-        0.7194,
-        0.7014,
-        0.72,
-        0.7547,
-        0.7173,
-        0.7326
+        0.439,
+        0.6668,
+        0.7158,
+        0.6955,
+        0.712
       ],
       "val_f1_key": [
-        0.598,
-        0.6393,
-        0.6636,
-        0.684,
-        0.6636,
-        0.709,
-        0.6483,
-        0.6729
+        0.5973,
+        0.6315,
+        0.6599,
+        0.6751,
+        0.6428
       ],
       "val_f1_notkey": [
-        0.2889,
-        0.7015,
-        0.7752,
-        0.7187,
-        0.7764,
-        0.8003,
-        0.7863,
-        0.7923
+        0.2807,
+        0.7022,
+        0.7718,
+        0.716,
+        0.7813
       ],
       "val_acc": [
-        0.4864,
-        0.6733,
-        0.7305,
-        0.7024,
-        0.7314,
-        0.7632,
-        0.7341,
-        0.7459
+        0.4837,
+        0.6706,
+        0.7269,
+        0.6969,
+        0.7287
       ]
     }
   },
   "val_metrics": {
-    "f1_macro": 0.7547,
-    "accuracy": 0.7632,
-    "f1_notkey": 0.8003,
-    "f1_key": 0.709,
-    "prec_notkey": 0.7948,
-    "prec_key": 0.7162,
-    "rec_notkey": 0.8059,
-    "rec_key": 0.702
+    "f1_macro": 0.7158,
+    "accuracy": 0.7269,
+    "f1_notkey": 0.7718,
+    "f1_key": 0.6599,
+    "prec_notkey": 0.7597,
+    "prec_key": 0.6759,
+    "rec_notkey": 0.7843,
+    "rec_key": 0.6446
   },
   "test_metrics": {
-    "f1_macro": 0.7068,
-    "accuracy": 0.7178,
-    "f1_notkey": 0.7635,
-    "f1_key": 0.6502,
-    "prec_notkey": 0.7538,
-    "prec_key": 0.6628,
-    "rec_notkey": 0.7735,
-    "rec_key": 0.638
+    "f1_macro": 0.6658,
+    "accuracy": 0.6779,
+    "f1_notkey": 0.7292,
+    "f1_key": 0.6025,
+    "prec_notkey": 0.7221,
+    "prec_key": 0.6114,
+    "rec_notkey": 0.7365,
+    "rec_key": 0.5938
   },
   "calibration": {
     "best_threshold": 0.5,
-    "val_f1_calibrated": 0.7547,
-    "val_key_f1_calibrated": 0.709,
-    "test_f1_calibrated": 0.7068,
-    "test_key_f1_calibrated": 0.6502
+    "val_f1_calibrated": 0.7158,
+    "val_key_f1_calibrated": 0.6599,
+    "test_f1_calibrated": 0.6658,
+    "test_key_f1_calibrated": 0.6025
   },
-  "val_test_f1_gap": 0.0479
+  "val_test_f1_gap": 0.05
 }

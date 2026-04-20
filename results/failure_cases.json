@@ -1,33 +1,9 @@
 [
     {
-        "text": "Statistical methods employed by this group (see Table 1) to incorporate filters or informative priors are mostly based on regression models [27, 30, 33, 36, 37]; one is also based on counting methods [28].",
+        "text": "Since TLRs are known to play a major role in the inflammatory response to sepsis [25,26,27], we sought to determine if SRA interacts with TLRs during CLP",
         "true_label": "Not Key",
         "pred_label": "Key",
-        "confidence": 0.8676352500915527,
-        "failure_cause": "Unknown",
-        "mitigation_idea": "Require threshold / Test-time aug"
-    },
-    {
-        "text": "Previous studies demonstrated that 1 nM DEA-NO is below the concentration of the negative inotropic effect of DEA-NO (15).",
-        "true_label": "Key",
-        "pred_label": "Not Key",
-        "confidence": 0.9078616499900818,
-        "failure_cause": "Unknown",
-        "mitigation_idea": "Require threshold / Test-time aug"
-    },
-    {
-        "text": "6, WAT endothelial cells and ASCs increased local breast cancer growth in 2 different models of orthotopic breast cancer (5).",
-        "true_label": "Not Key",
-        "pred_label": "Key",
-        "confidence": 0.5230344533920288,
-        "failure_cause": "Unknown",
-        "mitigation_idea": "Require threshold / Test-time aug"
-    },
-    {
-        "text": "Whole cell patchclamp recordings were performed at 30\u00b0C as described previously (20, 32, 37, 42, 45).",
-        "true_label": "Not Key",
-        "pred_label": "Key",
-        "confidence": 0.6826985478401184,
+        "confidence": 0.5165640711784363,
         "failure_cause": "Unknown",
         "mitigation_idea": "Require threshold / Test-time aug"
     },
@@ -35,7 +11,31 @@
         "text": "\u2026no impairment of manual motor control has been demonstrated convincingly during simple motor tasks, e.g., paced fist clench (Pascual Leone et al., 1998), finger tapping (Wassermann et al., 1996; Chen et al., 1997), peak force, and acceleration during finger pinch (Muellbacher et al., 2000).",
         "true_label": "Key",
         "pred_label": "Not Key",
-        "confidence": 0.8552370667457581,
+        "confidence": 0.6591744422912598,
+        "failure_cause": "Unknown",
+        "mitigation_idea": "Require threshold / Test-time aug"
+    },
+    {
+        "text": "chotic symptoms are associated with dopaminergic hyperactivity (Abi-Dargham et al. 2000; Breier et al. 1997b; Laruelle et al. 1996, 1999).",
+        "true_label": "Not Key",
+        "pred_label": "Key",
+        "confidence": 0.6496525406837463,
+        "failure_cause": "Unknown",
+        "mitigation_idea": "Require threshold / Test-time aug"
+    },
+    {
+        "text": "This scale by Guay and Vallerand (1997) consists of 18 items that measure individuals\u201a\u00c4\u00f4 level of motivation toward a particular activity at a certain time.",
+        "true_label": "Not Key",
+        "pred_label": "Key",
+        "confidence": 0.6636151671409607,
+        "failure_cause": "Unknown",
+        "mitigation_idea": "Require threshold / Test-time aug"
+    },
+    {
+        "text": "We propose to use a family of densities parametrized by functions belonging to a Reproducing Kernel Hilbert Space (RKHS) HY with positive semidefinite kernel k (Canu et al., 2006; Fukumizu, 2009; Sriperumbudur et al., 2017).",
+        "true_label": "Not Key",
+        "pred_label": "Key",
+        "confidence": 0.5411087870597839,
         "failure_cause": "Unknown",
         "mitigation_idea": "Require threshold / Test-time aug"
     }
